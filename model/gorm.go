@@ -1,7 +1,7 @@
 package model
 
 import (
-	pgDb "github.com/qinjinze/alog/init/common"
+	"github.com/qinjinze/alog/init/common"
 	"github.com/wonderivan/logger"
 	"gorm.io/gorm"
 	logorm "gorm.io/gorm/logger"
@@ -11,10 +11,11 @@ var ErrorLogDb *gorm.DB
 var PlatformLogDb *gorm.DB
 var UserLogDb *gorm.DB
 var DeviceLogDb *gorm.DB
+var ApiLogDb *gorm.DB
 
 func initDeviceLog() {
 
-	DeviceLogDb = pgDb.GetDB("device_log")
+	DeviceLogDb = common.GetDB("device_log")
 
 	// 初始化时关闭日志
 	DeviceLogDb.Logger = logorm.Default.LogMode(logorm.Silent)
@@ -41,7 +42,7 @@ func initDeviceLog() {
 }
 func initErrorLog() {
 
-	ErrorLogDb = pgDb.GetDB("error_log")
+	ErrorLogDb = common.GetDB("error_log")
 
 	// 初始化时关闭日志
 	ErrorLogDb.Logger = logorm.Default.LogMode(logorm.Silent)
@@ -68,8 +69,8 @@ func initErrorLog() {
 }
 
 func initPlatformLog() {
-
-	PlatformLogDb = pgDb.GetDB("platform_log")
+	logger.Info("初始化平台日志数据库连接...")
+	PlatformLogDb = common.GetDB("platform_log")
 
 	// 初始化时关闭日志
 	PlatformLogDb.Logger = logorm.Default.LogMode(logorm.Silent)
@@ -96,7 +97,7 @@ func initPlatformLog() {
 
 func initUserLog() {
 
-	UserLogDb = pgDb.GetDB("api_log")
+	UserLogDb = common.GetDB("api_log")
 
 	// 初始化时关闭日志
 	UserLogDb.Logger = logorm.Default.LogMode(logorm.Silent)
@@ -127,9 +128,9 @@ func init() {
 
 	logger.Info("连接数据库，注册model 建表")
 	initPlatformLog()
-	initDeviceLog()
-	initErrorLog()
-	initUserLog()
+	//initDeviceLog()
+	//initErrorLog()
+	//initUserLog()
 
 	logger.Info("init model success")
 

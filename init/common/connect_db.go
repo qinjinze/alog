@@ -69,7 +69,7 @@ func LoadConfig(path string) error {
 
 func InitLogs() {
 	// 设置日志配置
-	logger.SetLogger(`{"File":{"filename":"./logs/app.log","level":"TRAC","daily":true,"maxlines":1000000,"maxsize":104857600,"maxdays":-1,"append":true,"permit":"0777"}}`)
+	logger.SetLogger(`{"File":{"filename":"./log/app.log","level":"TRAC","daily":true,"maxlines":1000000,"maxsize":104857600,"maxdays":-1,"append":true,"permit":"0777"}}`)
 	//log := logger.LogConfig{
 	//	IsConsole:    true,
 	//	Level:        "debug",
@@ -107,7 +107,7 @@ func init() {
 	// 初始化日志
 	InitLogs()
 
-	err = LoadConfig("../conf/config.yaml")
+	err = LoadConfig("./conf/config.yaml")
 	if err != nil {
 		logger.Error("配置文件加载失败: %v", err)
 		//os.Exit(1)
@@ -115,8 +115,8 @@ func init() {
 	}
 
 	// 初始化mysql
-	//mysqlInit()
-	postgresInit()
+	mysqlInit()
+	//postgresInit()
 
 }
 
@@ -162,7 +162,7 @@ func mysqlInit() {
 			continue // 单个数据库失败不影响其他连接
 		}
 
-		// 配置连接池参数[5](@ref)
+		// 配置连接池参数
 		sqlDB, _ := db.DB()
 		sqlDB.SetMaxIdleConns(10)                  // 默认空闲连接数
 		sqlDB.SetMaxOpenConns(100)                 // 默认最大连接数
@@ -178,6 +178,7 @@ func mysqlInit() {
 		dbs[key] = db // 存入全局map
 		logger.Info("mysql数据库[%s]连接成功 | 地址:%s:%d", key, dbConfig.Host, dbConfig.Port)
 	}
+	logger.Info("mysql数据库连接成功")
 
 }
 func postgresInit() {

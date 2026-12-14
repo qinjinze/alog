@@ -105,9 +105,12 @@ func getInfo(skip int) (funcName, fileName string, lineNo int) {
 	}
 	funcName = runtime.FuncForPC(pc).Name() //获取函数名
 
-	fileNameList := strings.Split(file, "src/")
+	fileNameList := strings.SplitAfter(file, Dir)
+
 	if len(fileNameList) > 1 {
-		fileName = fileNameList[1]
+		fileName = Dir + fileNameList[1]
+	} else {
+		fileName = file
 	}
 	funcName = strings.Split(funcName, ".")[1]
 

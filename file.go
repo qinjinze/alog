@@ -48,9 +48,11 @@ var static_mu *sync.Mutex = new(sync.Mutex)
 var logChanList = make(chan LogDataList, 1024)
 var logChanTrace = make(chan LogDataTrace, 512)
 var logChanFileList = make(chan LogDataList, 1024)
-var logDbList LogDataList
-var logFileList LogDataList
-var logDataTrace LogDataTrace
+
+var logDbList LogDataList     //写入数据库的数据
+var logFileList LogDataList   //写入文件的数据
+var logDataTrace LogDataTrace //写入实时跟踪的数据
+var SendChanFlag = false
 var logFile Logfile
 
 // var flag = true
@@ -71,6 +73,7 @@ var connClient = make(map[string]*websocket.Conn)
 var isWebsocket = true
 var sendLogsDbAndFileChanTime = time.Now()
 var sendLogsFileChanTime = time.Now()
+var Dir string = "src/"
 
 // 根据指定的日志文件路径和文件名打开日志文件
 func (config *LogConfig) InitLogConfig() error {
@@ -117,6 +120,7 @@ func (config *LogConfig) InitLogConfig() error {
 			logger.Error("open log file failed,err=", err)
 			return err
 		}
+		Dir = config.Dir + "/"
 		go config.checkLog()
 
 	}
@@ -197,7 +201,7 @@ func (config *LogConfig) InitLogConfig() error {
 
 	config.LevelInt = ParseLogLevel("debug")
 	//周期性发送日志数据到管道channel
-	go periodicallySendLogsToChan()
+	//go periodicallySendLogsToChan()
 	go logger.Info("InitLogConfig初始化日志数据完毕，config=%+v", config)
 	return nil
 
@@ -354,6 +358,7 @@ func (config LogConfig) writeLog(msg, level string, levelInt int) {
 
 	switch config.LogType {
 	case "user":
+		//1. 先写入数据库
 		message := model.UserLog{
 			Level:         level,
 			LevelInt:      levelInt,
@@ -370,9 +375,11 @@ func (config LogConfig) writeLog(msg, level string, levelInt int) {
 			ServerIp:      config.ServerIp,
 			ServerName:    config.ServerName,
 		}
+
 		logDbList.UserLog = append(logDbList.UserLog, message)
 		logDbList.LogConfigInfo = config
 
+		//2. 再写入实时跟踪trace日志
 		if IsTrace {
 			for _, s := range TraceIdList {
 				if s == message.UserName {
@@ -383,13 +390,16 @@ func (config LogConfig) writeLog(msg, level string, levelInt int) {
 				}
 			}
 		}
+		//3. 再写入文件
 		if (config.IsFile || config.IsError) && !isDbAndFile {
 			logFileList.UserLog = append(logFileList.UserLog, message)
 			logFileList.LogConfigInfo = config
+			if len(logChanFileList) < 1000 {
+				logChanFileList <- logFileList
+				logDbList = LogDataList{}
+			}
 		}
-
 	case "platform":
-
 		message := model.PlatformLog{
 			Level:         level,
 			LevelInt:      levelInt,
@@ -460,9 +470,9 @@ func (config LogConfig) writeLog(msg, level string, levelInt int) {
 			logFileList.DeviceLog = append(logFileList.DeviceLog, message)
 			logFileList.LogConfigInfo = config
 		}
-
-	default:
+	case "platform_error":
 		message := model.ErrorLog{
+			LogType:       "platform",
 			Level:         level,
 			LevelInt:      levelInt,
 			Function:      config.Function,
@@ -495,44 +505,191 @@ func (config LogConfig) writeLog(msg, level string, levelInt int) {
 			logFileList.ErrorLog = append(logFileList.ErrorLog, message)
 			logFileList.LogConfigInfo = config
 		}
+		message_log := model.PlatformLog{
+			Level:         level,
+			LevelInt:      levelInt,
+			Function:      config.Function,
+			RequestId:     config.RequestId,
+			Token:         config.Token,
+			UserName:      config.UserName,
+			Content:       msg,
+			LogTime:       time.Now(),
+			Page:          config.Page,
+			Api:           config.Api,
+			RequestMethod: config.RequestMethod,
+			RequestIp:     config.RequestIp,
+			ServerIp:      config.ServerIp,
+			ServerName:    config.ServerName,
+		}
 
-	}
+		logDbList.PlatformLog = append(logDbList.PlatformLog, message_log)
+		logDbList.LogConfigInfo = config
 
-	//日志保存数据库和文件发送到管道
-	if config.SaveDbType != "" || isDbAndFile {
-		if len(logChanList) < 2 || len(logDbList.PlatformLog) > 999 || len(logDbList.UserLog) > 999 || len(logDbList.DeviceLog) > 999 {
-
-			select {
-			//正常写入
-			case logChanList <- logDbList:
-				logDbList = LogDataList{}
-				sendLogsDbAndFileChanTime = time.Now()
-			default:
-				logger.Warn("LogChanList is full, cap=, len=", cap(logChanList), len(logDbList.PlatformLog))
-				//	当无法写入的日志的时候，丢掉日志
+		if IsTrace {
+			for _, s := range TraceIdList {
+				if s == message.UserName {
+					logDataTrace.Content = msg
+					logDataTrace.LogConfigInfo = config
+					logChanTrace <- logDataTrace
+					break
+				}
 			}
+		}
+		if (config.IsFile || config.IsError) && !isDbAndFile {
+			logFileList.PlatformLog = append(logFileList.PlatformLog, message_log)
+			logFileList.LogConfigInfo = config
+		}
+	case "user_error":
+		message := model.ErrorLog{
+			LogType:       "platform",
+			Level:         level,
+			LevelInt:      levelInt,
+			Function:      config.Function,
+			RequestId:     config.RequestId,
+			Token:         config.Token,
+			UserName:      config.UserName,
+			Content:       msg,
+			LogTime:       time.Now(),
+			RequestMethod: config.RequestMethod,
+			RequestIp:     config.RequestIp,
+			ServerIp:      config.ServerIp,
+			ServerName:    config.ServerName,
+		}
 
+		if IsTrace {
+			for _, s := range TraceIdList {
+				if s == message.UserName {
+					logDataTrace.Content = msg
+					logDataTrace.LogConfigInfo = config
+					logChanTrace <- logDataTrace
+					break
+				}
+			}
+		}
+
+		logDbList.ErrorLog = append(logDbList.ErrorLog, message)
+		logDbList.LogConfigInfo = config
+
+		if (config.IsFile || config.IsError) && !isDbAndFile {
+			logFileList.ErrorLog = append(logFileList.ErrorLog, message)
+			logFileList.LogConfigInfo = config
+		}
+		message_log := model.UserLog{
+			Level:         level,
+			LevelInt:      levelInt,
+			Function:      config.Function,
+			RequestId:     config.RequestId,
+			Token:         config.Token,
+			UserName:      config.UserName,
+			Content:       msg,
+			LogTime:       time.Now(),
+			Page:          config.Page,
+			Api:           config.Api,
+			RequestMethod: config.RequestMethod,
+			RequestIp:     config.RequestIp,
+			ServerIp:      config.ServerIp,
+			ServerName:    config.ServerName,
+		}
+
+		logDbList.UserLog = append(logDbList.UserLog, message_log)
+		logDbList.LogConfigInfo = config
+
+		if IsTrace {
+			for _, s := range TraceIdList {
+				if s == message.UserName {
+					logDataTrace.Content = msg
+					logDataTrace.LogConfigInfo = config
+					logChanTrace <- logDataTrace
+					break
+				}
+			}
+		}
+		if (config.IsFile || config.IsError) && !isDbAndFile {
+			logFileList.UserLog = append(logFileList.UserLog, message_log)
+			logFileList.LogConfigInfo = config
+		}
+	default:
+		message := model.PlatformLog{
+			Level:         level,
+			LevelInt:      levelInt,
+			Function:      config.Function,
+			RequestId:     config.RequestId,
+			Token:         config.Token,
+			UserName:      config.UserName,
+			Content:       msg,
+			LogTime:       time.Now(),
+			Page:          config.Page,
+			Api:           config.Api,
+			RequestMethod: config.RequestMethod,
+			RequestIp:     config.RequestIp,
+			ServerIp:      config.ServerIp,
+			ServerName:    config.ServerName,
+		}
+
+		logDbList.PlatformLog = append(logDbList.PlatformLog, message)
+		logDbList.LogConfigInfo = config
+
+		if IsTrace {
+			for _, s := range TraceIdList {
+				if s == message.UserName {
+					logDataTrace.Content = msg
+					logDataTrace.LogConfigInfo = config
+					logChanTrace <- logDataTrace
+					break
+				}
+			}
+		}
+		if (config.IsFile || config.IsError) && !isDbAndFile {
+			logFileList.PlatformLog = append(logFileList.PlatformLog, message)
+			logFileList.LogConfigInfo = config
 		}
 
 	}
-	//日志保存到文件发送到管道
-	if (config.IsFile || config.IsError) && !isDbAndFile {
+	if len(logChanList) < 1000 {
+		logChanList <- logDbList
+		logDbList = LogDataList{}
+	}
+	if len(logChanFileList) < 1000 {
+		logChanFileList <- logFileList
+		logDbList = LogDataList{}
+	}
 
-		if len(logChanFileList) < 2 || len(logFileList.PlatformLog) > 999 || len(logFileList.UserLog) > 999 || len(logFileList.DeviceLog) > 999 {
-			select {
-			//正常写入
-			case logChanFileList <- logFileList:
-				logDbList = LogDataList{}
-				sendLogsFileChanTime = time.Now()
-			default:
-				logger.Warn("logChanFileList is full, cap=, len=", cap(logChanFileList), len(logFileList.PlatformLog))
+	//日志保存到数据库和文件发送到管道
+	/*	if config.SaveDbType != "" || isDbAndFile {
+			if len(logChanList) < 2 || len(logDbList.PlatformLog) > 999 || len(logDbList.UserLog) > 999 || len(logDbList.DeviceLog) > 999 {
+
+				select {
+				//正常写入
+				case logChanList <- logDbList:
+					logDbList = LogDataList{}
+					sendLogsDbAndFileChanTime = time.Now()
+				default:
+					logger.Warn("LogChanList is full, cap=, len=", cap(logChanList), len(logDbList.PlatformLog))
+					//	当无法写入的日志的时候，丢掉日志
+				}
+
 			}
 
 		}
+		//日志保存到文件发送到管道
+		if (config.IsFile || config.IsError) && !isDbAndFile {
 
-	}
+			if len(logChanFileList) < 2 || len(logFileList.PlatformLog) > 999 || len(logFileList.UserLog) > 999 || len(logFileList.DeviceLog) > 999 {
+				select {
+				//正常写入
+				case logChanFileList <- logFileList:
+					logDbList = LogDataList{}
+					sendLogsFileChanTime = time.Now()
+				default:
+					logger.Warn("logChanFileList is full, cap=, len=", cap(logChanFileList), len(logFileList.PlatformLog))
+				}
+
+			}
+
+		}*/
 
 }
+
 func periodicallySendLogsToChan() {
 	for {
 		//now := time.Now()
@@ -540,16 +697,19 @@ func periodicallySendLogsToChan() {
 		//if now.Sub(sendLogsDbAndFileChanTime) > time.Second*3 {
 		//	if len(logChanList) < 100 && (len(logDbList.PlatformLog) > 0 || len(logDbList.UserLog) > 0 || len(logDbList.DeviceLog) > 0) {
 		if len(logChanList) < 1024 {
-			select {
-			//正常写入
-			case logChanList <- logDbList:
-				logger.Info("logChanList=%+v", logChanList)
+			//select {
+			////正常写入
+			//case logChanList <- logDbList:
+			//	logDbList = LogDataList{}
+			//	sendLogsDbAndFileChanTime = time.Now()
+			//
+			//default:
+			//	//logger.Warn("LogChanList is full, cap=, len=", cap(logChanList), len(logDbList.PlatformLog))
+			//	//	当无法写入的日志的时候，丢掉日志
+			//}
+			if len(logDbList.PlatformLog) > 0 || len(logDbList.UserLog) > 0 || len(logDbList.DeviceLog) > 0 {
+				logChanList <- logDbList
 				logDbList = LogDataList{}
-				sendLogsDbAndFileChanTime = time.Now()
-
-			default:
-				logger.Warn("LogChanList is full, cap=, len=", cap(logChanList), len(logDbList.PlatformLog))
-				//	当无法写入的日志的时候，丢掉日志
 			}
 
 		}
@@ -557,15 +717,19 @@ func periodicallySendLogsToChan() {
 		//if now.Sub(sendLogsFileChanTime) > time.Second*3 {
 		//if len(logChanFileList) < 100 && (len(logFileList.PlatformLog) > 0 || len(logFileList.UserLog) > 0 || len(logFileList.DeviceLog) > 0) {
 		if len(logChanFileList) < 1024 {
-			select {
-			//正常写入
-			case logChanFileList <- logFileList:
-				logger.Info("logChanFileList=%+v", logChanFileList)
+			//select {
+			////正常写入
+			//case logChanFileList <- logFileList:
+			//	logDbList = LogDataList{}
+			//	sendLogsFileChanTime = time.Now()
+			//default:
+			//	//logger.Warn("logChanFileList is full, cap=, len=", cap(logChanFileList), len(logFileList.PlatformLog))
+			//}
+			if len(logDbList.PlatformLog) > 0 || len(logDbList.UserLog) > 0 || len(logDbList.DeviceLog) > 0 {
+				logChanFileList <- logFileList
 				logDbList = LogDataList{}
-				sendLogsFileChanTime = time.Now()
-			default:
-				logger.Warn("logChanFileList is full, cap=, len=", cap(logChanFileList), len(logFileList.PlatformLog))
 			}
+
 		}
 		//}
 		time.Sleep(time.Millisecond * 300)
@@ -868,6 +1032,8 @@ func writeLogToDbAndFile() {
 		//存储日志到对应数据库表
 		select {
 		case logTmpList := <-logChanList:
+			//logger.Info("logTmpList:%+v", logTmpList)
+			//logger.Info("logTmpList.LogConfigInfo.LogType:%+v", logTmpList.LogConfigInfo.LogType)
 			//保存日志到数据库
 			row := 0
 			switch logTmpList.LogConfigInfo.LogType {
@@ -903,12 +1069,24 @@ func writeLogToDbAndFile() {
 				}
 			default:
 				row = len(logTmpList.PlatformLog)
+				//if row > 0 {
+				//	db := model.PlatformLogDb.CreateInBatches(logTmpList.PlatformLog, row)
+				//	if db.Error != nil {
+				//		logger.Error("db.CreateInBatches error:", db.Error)
+				//		logger.Error("db.CreateInBatches RowsAffected:", db.RowsAffected)
+				//	}
+				//} else {
+				//	logger.Error("logTmpList.PlatformLog is empty, logTmpList=", logTmpList)
+				//	time.Sleep(time.Second * 1)
+				//}
 				db := model.PlatformLogDb.CreateInBatches(logTmpList.PlatformLog, row)
 				if db.Error != nil {
 					logger.Error("db.CreateInBatches error:", db.Error)
 					logger.Error("db.CreateInBatches RowsAffected:", db.RowsAffected)
 				}
+				//logger.Info("logTmpList.PlatformLog:%+v", logTmpList.PlatformLog)
 			}
+			//logger.Info("row:%+v", row)
 			//把所有日志保存文件
 			if logTmpList.LogConfigInfo.IsFile {
 				if isSpiteLog {
@@ -1118,6 +1296,7 @@ func writeLogToDbAndFile() {
 
 		default:
 			//如果从管道取不出来日志则休息500毫秒
+			//logger.Info("从管道取不出来日志则休息500毫秒")
 			time.Sleep(time.Millisecond * 500)
 
 		}
@@ -1240,7 +1419,7 @@ func websocketListen() {
 	logger.Info("启动websocket服务...")
 	//http.HandleFunc("/", index)
 	http.HandleFunc("/logWebsocket", handleConnections)
-	log.Fatal(http.ListenAndServe(":12345", nil))
+	log.Fatal(http.ListenAndServe(":10801", nil))
 }
 
 type Client struct {
@@ -1608,7 +1787,12 @@ func (config LogConfig) Wf(format string, a ...interface{}) {
 
 // Error Format
 func (config LogConfig) Errf(format string, a ...interface{}) {
-
+	if config.LogType == "platform" {
+		config.LogType = "platform_error"
+	}
+	if config.LogType == "user" {
+		config.LogType = "user_error"
+	}
 	//writeFormat(ERROR, format, a...)
 	//config.consoleFormat(ERROR, "Error", format, a...)
 	if ERROR >= Level {

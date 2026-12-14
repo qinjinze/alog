@@ -38,7 +38,7 @@ type LogConfig struct {
 	ErrorLogZip      bool   `json:"ErrorLogZip"`      // 是否压缩成zip格式文件
 	Permit           string `json:"Permit"`           // 新创建的日志文件权限属性
 	SaveDbType       string `json:"SaveDbType"`       //日志保存类型保存：配置文件：mysql,redis,mongodb,postgresql,sqlite3,oracle,sqlserver,etcd
-	LogType          string `json:"LogType"`          //用户日志还是管理平台日志 ：user,platform、device
+	LogType          string `json:"LogType"`          //用户日志还是管理平台日志 ：user,platform、device,error
 	UserName         string `json:"UserName"`         //用户账号
 	RequestId        string `json:"RequestId"`        //本次请求的唯一标识，即本次请求id，用于追踪请求日志
 	Page             string `json:"Page"`             //请求页面
@@ -49,4 +49,6 @@ type LogConfig struct {
 	ServerIp         string `json:"ServerIp"`         //服务器ip
 	ServerName       string `json:"ServerName"`       //服务器名称
 	Token            string `json:"Token"`            //用户token
+	Dir              string `json:"Dir"`              //项目名称，主要用来切割日志路径的
+	Skip             int    `json:"Skip"`             //调用栈跳过层数
 }
